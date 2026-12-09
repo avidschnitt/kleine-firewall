@@ -1,0 +1,71 @@
+name: Netzanzeige bauen
+on:
+  push:
+    paths: ["netzanzeige.py", "netzanzeige.iss", "netzanzeige.ico", ".github/workflows/netzanzeige.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  bauen:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyinstaller
+      - name: Version lesen
+        id: v
+        shell: bash
+        run: echo "nr=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' netzanzeige.py)" >> "$GITHUB_OUTPUT"
+      - run: pyinstaller --onedir --noconsole --icon netzanzeige.ico --name Netzanzeige netzanzeige.py
+      - name: Installationsprogramm bauen
+        shell: pwsh
+        env:
+          NZ_VERSION: ${{ steps.v.outputs.nr }}
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc netzanzeige.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Virenpruefung mit Windows Defender
+        shell: pwsh
+        run: |
+          $mp = "C:\Program Files\Windows Defender\MpCmdRun.exe"
+          & $mp -SignatureUpdate | Select-Object -Last 1
+          foreach ($ziel in "$PWD\dist\Netzanzeige", "$PWD\Netzanzeige-Setup-${{ steps.v.outputs.nr }}.exe") {
+            & $mp -Scan -ScanType 3 -File $ziel -DisableRemediation
+            if ($LASTEXITCODE -ne 0) { Write-Host "FEHLER Defender-Fund"; exit 1 }
+          }
+      - name: Installieren und Selbsttest
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          $p = Start-Process "Netzanzeige-Setup-${{ steps.v.outputs.nr }}.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=autostart" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host "FEHLER Installation haengt"; exit 1 }
+          $exe = "$env:LOCALAPPDATA\Programs\Netzanzeige\Netzanzeige.exe"
+          if (-not (Test-Path $exe)) { Write-Host "FEHLER nicht installiert"; exit 1 }
+          $run = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).Netzanzeige
+          Write-Host "Autostart-Eintrag: $run"
+          if (-not $run) { Write-Host "FEHLER kein Autostart-Eintrag"; exit 1 }
+          $p = Start-Process $exe -ArgumentList "--selbsttest", "$PWD\selbsttest.txt" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host "Zeitueberschreitung" }
+          Write-Host "Exit-Code: $($p.ExitCode)"
+          if (Test-Path selbsttest.txt) { Get-Content selbsttest.txt } else { Write-Host "FEHLER keine Ausgabe"; exit 1 }
+          if (Select-String -Path selbsttest.txt -Pattern "^FEHLER" -Quiet) { exit 1 }
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\Netzanzeige\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host "FEHLER Deinstallation haengt"; exit 1 }
+          Start-Sleep 5
+          $run = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).Netzanzeige
+          Write-Host "Nach Deinstallation: Datei $(Test-Path $exe), Autostart '$run'"
+          if ((Test-Path $exe) -or $run) { exit 1 }
+      - name: Als Version veroeffentlichen
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="netzanzeige-v${{ steps.v.outputs.nr }}"
+          datei="Netzanzeige-Setup-${{ steps.v.outputs.nr }}.exe"
+          gh release create "$tag" "$datei" --title "Netzanzeige ${{ steps.v.outputs.nr }}" --notes "Nur Anzeige fuer In/Out in der Taskleiste. Keine Administratorrechte, veraendert nichts." \
+            || gh release upload "$tag" "$datei" --clobber

@@ -1,3 +1,14 @@
+# Netzanzeige (Windows)
+
+Zeigt in der Taskleiste mit zwei Balkenreihen, wie viel gerade hinausgeht
+(oben, rosa) und hereinkommt (unten, blau). Zeigt man mit der Maus darauf,
+erscheinen die genauen Werte. Rechtsklick: "Mit Windows starten", "Beenden".
+
+Veraendert nichts am Rechner und braucht keine Administratorrechte.
+Download: unter **Releases** die neueste `Netzanzeige-Setup-<Nummer>.exe`.
+
+---
+
 # Kleine Firewall (Windows)
 
 Fragt nach, bevor ein Programm ins Netz darf. Nutzt nur die eingebaute
