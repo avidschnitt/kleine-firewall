@@ -380,7 +380,9 @@ def run():
         return 0
     tray = Tray()
     if test_file:
-        threading.Timer(90, lambda: os._exit(3)).start()  # haengt nie fest
+        guard = threading.Timer(90, lambda: os._exit(3))  # haengt nie fest
+        guard.daemon = True
+        guard.start()
         threading.Thread(target=selftest, args=(test_file, tray), daemon=True).start()
     tray.run()
     del mutex

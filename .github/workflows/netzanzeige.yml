@@ -53,6 +53,7 @@ jobs:
           Write-Host "Exit-Code: $($p.ExitCode)"
           if (Test-Path selbsttest.txt) { Get-Content selbsttest.txt } else { Write-Host "FEHLER keine Ausgabe"; exit 1 }
           if (Select-String -Path selbsttest.txt -Pattern "^FEHLER" -Quiet) { exit 1 }
+          if ($p.ExitCode -ne 0) { Write-Host "FEHLER Programm hat sich nicht selbst beendet"; exit 1 }
           $p = Start-Process "$env:LOCALAPPDATA\Programs\Netzanzeige\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -PassThru
           if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host "FEHLER Deinstallation haengt"; exit 1 }
           Start-Sleep 5
