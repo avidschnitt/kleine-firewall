@@ -15,7 +15,7 @@ import time
 import traceback
 
 APP = "Netzanzeige"
-VERSION = "1.1"
+VERSION = "1.2"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"  # Autostart nur fuer diesen Benutzer
 LEVELS = (1024, 10 * 1024, 100 * 1024, 1024 ** 2, 10 * 1024 ** 2)  # Bytes/s je Balken-Stufe
 C_OUT, C_IN, C_DIM = b"\xf0\x8c\xe5\xff", b"\xff\xa8\x6a\xff", b"\x80\x80\x80\xff"  # Blau-Gruen-Rot-Deckkraft
@@ -62,10 +62,10 @@ def popup_layout(scale):
     def box(*v):
         return tuple(round(x * scale) for x in v)
     rows = []
-    for top in (16, 48):
-        bars = [box(62 + i * 26, top, 62 + i * 26 + 22, top + 20) for i in range(len(LEVELS))]
-        rows.append((box(18, top, 60, top + 20), bars, box(192, top, 290, top + 20)))
-    return round(308 * scale), round(84 * scale), round(15 * scale), rows
+    for top in (6, 22):
+        bars = [box(34 + i * 9, top + 2, 34 + i * 9 + 7, top + 12) for i in range(len(LEVELS))]
+        rows.append((box(8, top, 33, top + 14), bars, box(79, top, 146, top + 14)))
+    return round(154 * scale), round(42 * scale), round(12 * scale), rows
 
 
 def popup_place(icon, work, width, height, gap):
@@ -357,7 +357,7 @@ class Tray:
             screen = u.BeginPaint(self.pop, ctypes.byref(ps))
             dc = g.CreateCompatibleDC(screen)  # erst im Speicher zeichnen, sonst flackert es
             bitmap = g.CreateCompatibleBitmap(screen, width, height)
-            font = g.CreateFontW(-font_size, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI")
+            font = g.CreateFontW(-font_size, 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI")
             old_bitmap, old_font = g.SelectObject(dc, bitmap), g.SelectObject(dc, font)
 
             def fill(box, color, frame=False):
@@ -566,7 +566,7 @@ def selftest(path, tray):
             time.sleep(2.5)
 
         result = []
-        tray.test_rates = (12.4 * 1024 ** 2, 180 * 1024)
+        tray.test_rates = (112.4 * 1024 ** 2, 1023 * 1024)  # laengste Texte
         for scale in (1.0, 1.5):
             tray.test_scale = scale
             click(0x0201, 0x0202)
@@ -584,7 +584,7 @@ def selftest(path, tray):
             pixels = grab_screen(area)
             images.extend(f"BILD{int(scale * 100)} {line}" for line in png_lines(area[2], area[3], pixels))
             for color in (C_OUT, C_IN, C_DIM):
-                if pixels.count(color[:3]) < 200:
+                if pixels.count(color[:3]) < 100:
                     raise RuntimeError(f"Balkenfarbe {color[:3].hex()} fehlt im Bild")
             result.append(f"{width}x{height} bei {rect.left},{rect.top}")
             click(0x0201, 0x0202)
