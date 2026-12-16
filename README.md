@@ -2,7 +2,8 @@
 
 Zeigt in der Taskleiste mit zwei Balkenreihen, wie viel gerade hinausgeht
 (oben, rosa) und hereinkommt (unten, blau). Zeigt man mit der Maus darauf,
-erscheinen die genauen Werte. Rechtsklick: "Mit Windows starten", "Beenden".
+erscheinen die genauen Werte. Ein Klick oeffnet darueber ein kleines Fenster mit
+grossen Balken und den Werten, ein zweiter Klick schliesst es. Rechtsklick: "Mit Windows starten", "Beenden".
 
 Veraendert nichts am Rechner und braucht keine Administratorrechte.
 Download: unter **Releases** die neueste `Netzanzeige-Setup-<Nummer>.exe`.

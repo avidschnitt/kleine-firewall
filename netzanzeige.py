@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Netzanzeige - zeigt in der Taskleiste mit zwei Balkenreihen, wie viel gerade
-ins Netz hinausgeht (oben, rosa) und hereinkommt (unten, blau).
+ins Netz hinausgeht (oben, rosa) und hereinkommt (unten, blau). Ein Klick auf das
+Symbol oeffnet darueber ein kleines Fenster mit grossen Balken und den Werten.
 
 Veraendert nichts am Rechner, sperrt nichts und braucht keine Administratorrechte.
 Nur Python-Standardbibliothek; laeuft nur unter Windows.
@@ -14,7 +15,7 @@ import time
 import traceback
 
 APP = "Netzanzeige"
-VERSION = "1.0"
+VERSION = "1.1"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"  # Autostart nur fuer diesen Benutzer
 LEVELS = (1024, 10 * 1024, 100 * 1024, 1024 ** 2, 10 * 1024 ** 2)  # Bytes/s je Balken-Stufe
 C_OUT, C_IN, C_DIM = b"\xf0\x8c\xe5\xff", b"\xff\xa8\x6a\xff", b"\x80\x80\x80\xff"  # Blau-Gruen-Rot-Deckkraft
@@ -49,6 +50,30 @@ def icon_pixels(size, lvl_in, lvl_out):
                 start = (y * size + x0 + i * (seg + gap)) * 4
                 px[start:start + seg * 4] = c * seg
     return bytes(px)
+
+
+def colorref(bgra):
+    return int.from_bytes(bgra[:3], "big")
+
+
+def popup_layout(scale):
+    """Masse des Klick-Fensters in Bildpunkten: (Breite, Hoehe, Schriftgroesse, Zeilen).
+    Je Zeile: Feld fuer den Namen, fuenf Balken, Feld fuer den Wert - jeweils (links, oben, rechts, unten)."""
+    def box(*v):
+        return tuple(round(x * scale) for x in v)
+    rows = []
+    for top in (16, 48):
+        bars = [box(62 + i * 26, top, 62 + i * 26 + 22, top + 20) for i in range(len(LEVELS))]
+        rows.append((box(18, top, 60, top + 20), bars, box(192, top, 290, top + 20)))
+    return round(308 * scale), round(84 * scale), round(15 * scale), rows
+
+
+def popup_place(icon, work, width, height, gap):
+    """Fenster ueber dem Symbol, immer ganz im freien Bereich des Bildschirms."""
+    x = (icon[0] + icon[2] - width) // 2
+    y = min(icon[1], work[3]) - height - gap
+    x = max(work[0] + gap, min(x, work[2] - width - gap))
+    return x, max(work[1] + gap, y)
 
 
 def log_file():
@@ -173,6 +198,10 @@ class Tray:
         self.icons = {}
         self.rates = (0.0, 0.0)
         self.ticks = 0
+        self.pop = None  # kleines Fenster beim Klick auf das Symbol
+        self.scale = 1.0
+        self.skip_click = False
+        self.test_rates = self.test_scale = None  # nur fuer den Selbsttest
 
     def close(self):
         if self.hwnd:
@@ -224,6 +253,39 @@ class Tray:
         k.GetModuleHandleW.restype = H
         sh.Shell_NotifyIconW.argtypes = [w.DWORD, P(NID)]
 
+        class PAINT(ctypes.Structure):
+            _fields_ = [("hdc", H), ("fErase", w.BOOL), ("rcPaint", w.RECT), ("fRestore", w.BOOL),
+                        ("fIncUpdate", w.BOOL), ("rgbReserved", ctypes.c_ubyte * 32)]
+
+        class NIDENT(ctypes.Structure):
+            _fields_ = [("cbSize", w.DWORD), ("hWnd", H), ("uID", ctypes.c_uint), ("guidItem", ctypes.c_ubyte * 16)]
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", w.DWORD), ("rcMonitor", w.RECT), ("rcWork", w.RECT), ("dwFlags", w.DWORD)]
+
+        u.BeginPaint.argtypes = u.EndPaint.argtypes = [H, P(PAINT)]
+        u.BeginPaint.restype = H
+        u.InvalidateRect.argtypes = [H, H, w.BOOL]
+        u.ShowWindow.argtypes = [H, ctypes.c_int]
+        u.IsWindowVisible.argtypes = [H]
+        u.SetWindowPos.argtypes = [H, H] + [ctypes.c_int] * 4 + [ctypes.c_uint]
+        u.FillRect.argtypes = u.FrameRect.argtypes = [H, P(w.RECT), H]
+        u.DrawTextW.argtypes = [H, w.LPCWSTR, ctypes.c_int, P(w.RECT), ctypes.c_uint]
+        u.MonitorFromRect.argtypes = [P(w.RECT), w.DWORD]
+        u.MonitorFromRect.restype = H
+        u.GetMonitorInfoW.argtypes = [H, P(MONITORINFO)]
+        g.CreateSolidBrush.argtypes = [w.DWORD]
+        g.CreateCompatibleDC.argtypes = g.DeleteDC.argtypes = [H]
+        g.CreateCompatibleBitmap.argtypes = [H, ctypes.c_int, ctypes.c_int]
+        g.SelectObject.argtypes = [H, H]
+        g.SetTextColor.argtypes = [H, w.DWORD]
+        g.SetBkMode.argtypes = [H, ctypes.c_int]
+        g.BitBlt.argtypes = [H] + [ctypes.c_int] * 4 + [H, ctypes.c_int, ctypes.c_int, w.DWORD]
+        g.CreateFontW.argtypes = [ctypes.c_int] * 5 + [w.DWORD] * 8 + [w.LPCWSTR]
+        for fn in (g.CreateSolidBrush, g.CreateCompatibleDC, g.CreateCompatibleBitmap, g.SelectObject, g.CreateFontW):
+            fn.restype = H
+        sh.Shell_NotifyIconGetRect.argtypes = [P(NIDENT), P(w.RECT)]
+
         size = u.GetSystemMetrics(49) or 16  # Groesse kleiner Symbole, passt sich der Bildschirm-Skalierung an
         net = WinNet()
         net.sample()
@@ -247,6 +309,8 @@ class Tray:
 
         def tick():
             rate_in, rate_out = net.sample()
+            if self.test_rates:
+                rate_in, rate_out = self.test_rates
             self.rates = (rate_in, rate_out)
             self.ticks += 1
             n = nid(1 | 2 | 4)  # Nachricht, Symbol, Text
@@ -256,6 +320,69 @@ class Tray:
                 sh.Shell_NotifyIconW(1, ctypes.byref(n))
             else:
                 self.added = bool(sh.Shell_NotifyIconW(0, ctypes.byref(n)))
+            if self.pop and u.IsWindowVisible(self.pop):
+                u.InvalidateRect(self.pop, None, False)
+
+        def toggle_popup():
+            if u.IsWindowVisible(self.pop):
+                u.ShowWindow(self.pop, 0)
+                return
+            ident = NIDENT()
+            ident.cbSize, ident.hWnd, ident.uID = ctypes.sizeof(NIDENT), self.hwnd, 1
+            rect = w.RECT()
+            if sh.Shell_NotifyIconGetRect(ctypes.byref(ident), ctypes.byref(rect)) != 0:
+                point = w.POINT()  # Ort des Symbols unbekannt -> Mauszeiger nehmen
+                u.GetCursorPos(ctypes.byref(point))
+                rect = w.RECT(point.x, point.y, point.x + 1, point.y + 1)
+            monitor = u.MonitorFromRect(ctypes.byref(rect), 2)
+            info = MONITORINFO()
+            info.cbSize = ctypes.sizeof(MONITORINFO)
+            u.GetMonitorInfoW(monitor, ctypes.byref(info))
+            dpi = ctypes.c_uint(96)
+            try:
+                ctypes.windll.shcore.GetDpiForMonitor(H(monitor), 0, ctypes.byref(dpi), ctypes.byref(ctypes.c_uint()))
+            except (OSError, AttributeError):
+                pass
+            self.scale = self.test_scale or dpi.value / 96
+            width, height = popup_layout(self.scale)[:2]
+            work = info.rcWork
+            x, y = popup_place((rect.left, rect.top, rect.right, rect.bottom),
+                               (work.left, work.top, work.right, work.bottom), width, height, round(10 * self.scale))
+            u.SetWindowPos(self.pop, H(-1), x, y, width, height, 0x0010 | 0x0040)  # vorn, ohne Fokus, sichtbar
+            u.InvalidateRect(self.pop, None, False)
+
+        def paint_popup():
+            width, height, font_size, rows = popup_layout(self.scale)
+            ps = PAINT()
+            screen = u.BeginPaint(self.pop, ctypes.byref(ps))
+            dc = g.CreateCompatibleDC(screen)  # erst im Speicher zeichnen, sonst flackert es
+            bitmap = g.CreateCompatibleBitmap(screen, width, height)
+            font = g.CreateFontW(-font_size, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI")
+            old_bitmap, old_font = g.SelectObject(dc, bitmap), g.SelectObject(dc, font)
+
+            def fill(box, color, frame=False):
+                brush = g.CreateSolidBrush(color)
+                (u.FrameRect if frame else u.FillRect)(dc, ctypes.byref(w.RECT(*box)), brush)
+                g.DeleteObject(brush)
+
+            fill((0, 0, width, height), 0x202020)
+            if not self.rounded:
+                fill((0, 0, width, height), 0x555555, frame=True)
+            g.SetTextColor(dc, 0xFFFFFF)
+            g.SetBkMode(dc, 1)
+            rate_in, rate_out = self.rates
+            for (name, rate, color), (left, bars, right) in zip((("Out", rate_out, C_OUT), ("In", rate_in, C_IN)), rows):
+                u.DrawTextW(dc, name, -1, ctypes.byref(w.RECT(*left)), 0x0004 | 0x0020 | 0x0100)
+                for i, box in enumerate(bars):
+                    fill(box, colorref(color if i < level(rate) else C_DIM))
+                u.DrawTextW(dc, fmt_rate(rate), -1, ctypes.byref(w.RECT(*right)), 0x0002 | 0x0004 | 0x0020 | 0x0100)
+            g.BitBlt(screen, 0, 0, width, height, dc, 0, 0, 0x00CC0020)
+            g.SelectObject(dc, old_bitmap)
+            g.SelectObject(dc, old_font)
+            g.DeleteObject(bitmap)
+            g.DeleteObject(font)
+            g.DeleteDC(dc)
+            u.EndPaint(self.pop, ctypes.byref(ps))
 
         def menu():
             point = w.POINT()
@@ -279,10 +406,28 @@ class Tray:
 
         def wndproc(hwnd, msg, wparam, lparam):
             try:
+                if self.pop and hwnd == self.pop:
+                    if msg == 0x000F:  # zeichnen
+                        paint_popup()
+                        return 0
+                    if msg == 0x0014:  # Hintergrund nicht loeschen, sonst flackert es
+                        return 1
+                    if msg == 0x0021:  # Klick ins Fenster nimmt anderen Programmen nicht den Fokus
+                        return 3
+                    if msg == 0x0010:
+                        u.ShowWindow(hwnd, 0)
+                        return 0
+                    return u.DefWindowProcW(hwnd, msg, wparam, lparam)
                 if msg == 0x0113:  # Zeitgeber
                     tick()
                 elif msg == self.ICON_MSG and (lparam & 0xFFFF) == 0x0205:  # rechte Maustaste
                     menu()
+                elif msg == self.ICON_MSG and (lparam & 0xFFFF) == 0x0203:  # Doppelklick zaehlt als ein Klick
+                    self.skip_click = True
+                elif msg == self.ICON_MSG and (lparam & 0xFFFF) == 0x0202:  # linke Maustaste
+                    if not self.skip_click:
+                        toggle_popup()
+                    self.skip_click = False
                 elif msg == taskbar_created:  # Explorer neu gestartet -> Symbol neu anlegen
                     self.added = False
                 elif msg == 0x0010:  # schliessen
@@ -303,6 +448,20 @@ class Tray:
         self.hwnd = u.CreateWindowExW(0, wc.lpszClassName, APP, 0, 0, 0, 0, 0, None, None, wc.hInstance, None)
         if not self.hwnd:
             raise OSError("Fenster konnte nicht angelegt werden")
+        # immer vorn, kein Eintrag in der Taskleiste, nimmt keinen Fokus
+        self.pop = u.CreateWindowExW(0x00000008 | 0x00000080 | 0x08000000, wc.lpszClassName, APP, 0x80000000,
+                                     0, 0, 10, 10, None, None, wc.hInstance, None)
+        if not self.pop:
+            raise OSError("Klick-Fenster konnte nicht angelegt werden")
+        self.rounded = False
+        try:  # runde Ecken und Rand gibt es erst ab Windows 11
+            dwm = ctypes.windll.dwmapi.DwmSetWindowAttribute
+            dwm.argtypes = [H, w.DWORD, H, w.DWORD]
+            corner, border = ctypes.c_int(2), w.DWORD(0x555555)
+            self.rounded = (dwm(self.pop, 33, ctypes.byref(corner), 4) == 0 and
+                            dwm(self.pop, 34, ctypes.byref(border), 4) == 0)
+        except (OSError, AttributeError):
+            pass
         tick()
         u.SetTimer(self.hwnd, 1, 1000, None)
         msg = w.MSG()
@@ -313,8 +472,52 @@ class Tray:
 
 # ---------------------------------------------------------------- Selbsttest (nur beim Bauen)
 
+def grab_screen(box):
+    """Bildschirm-Ausschnitt als Bildpunkte (BGRA, von oben nach unten)."""
+    import struct
+    H = ctypes.c_void_p
+    u, g = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")  # eigene Kopien, eigene Typangaben
+    for fn in (u.GetDC, g.CreateCompatibleDC, g.CreateCompatibleBitmap, g.SelectObject):
+        fn.restype = H
+    x, y, width, height = box
+    screen = H(u.GetDC(None))
+    dc = H(g.CreateCompatibleDC(screen))
+    bitmap = H(g.CreateCompatibleBitmap(screen, width, height))
+    old = H(g.SelectObject(dc, bitmap))
+    g.BitBlt(dc, 0, 0, width, height, screen, x, y, 0x00CC0020)
+    g.SelectObject(dc, old)
+    info = ctypes.create_string_buffer(struct.pack("<IiiHHIIiiII", 40, width, -height, 1, 32, 0, 0, 0, 0, 0, 0), 64)
+    data = ctypes.create_string_buffer(width * height * 4)
+    g.GetDIBits(dc, bitmap, 0, height, data, info, 0)
+    g.DeleteObject(bitmap)
+    g.DeleteDC(dc)
+    u.ReleaseDC(None, screen)
+    return data.raw
+
+
+def png_lines(width, height, pixels):
+    """Bild als PNG in Textzeilen, damit es im Protokoll des Builds steht."""
+    import base64
+    import struct
+    import zlib
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    raw = bytearray()
+    for y in range(height):
+        row = pixels[y * width * 4:(y + 1) * width * 4]
+        rgb = bytearray(width * 3)
+        rgb[0::3], rgb[1::3], rgb[2::3] = row[2::4], row[1::4], row[0::4]
+        raw += b"\0" + rgb
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+           chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b""))
+    text = base64.b64encode(png).decode()
+    return [text[i:i + 200] for i in range(0, len(text), 200)]
+
+
 def selftest(path, tray):
     lines = [f"{APP} {VERSION} Selbsttest"]
+    images = []
 
     def check(name, fn):
         try:
@@ -350,14 +553,59 @@ def selftest(path, tray):
             raise RuntimeError(f"an={on} aus={off}")
         return f"ein- und ausschaltbar (vorher {before})"
 
+    def click_window():
+        from ctypes import wintypes as w
+        u = ctypes.WinDLL("user32")
+
+        def visible():
+            return bool(u.IsWindowVisible(ctypes.c_void_p(tray.pop)))
+
+        def click(*events):
+            for event in events:
+                u.PostMessageW(ctypes.c_void_p(tray.hwnd), tray.ICON_MSG, ctypes.c_size_t(1), ctypes.c_ssize_t(event))
+            time.sleep(2.5)
+
+        result = []
+        tray.test_rates = (12.4 * 1024 ** 2, 180 * 1024)
+        for scale in (1.0, 1.5):
+            tray.test_scale = scale
+            click(0x0201, 0x0202)
+            if not visible():
+                raise RuntimeError(f"Fenster oeffnet sich nicht ({scale})")
+            rect, work = w.RECT(), w.RECT()
+            u.GetWindowRect(ctypes.c_void_p(tray.pop), ctypes.byref(rect))
+            u.SystemParametersInfoW(0x0030, 0, ctypes.byref(work), 0)
+            if rect.left < work.left or rect.top < work.top or rect.right > work.right or rect.bottom > work.bottom:
+                raise RuntimeError("Fenster liegt nicht ganz im freien Bereich")
+            width, height = rect.right - rect.left, rect.bottom - rect.top
+            if (width, height) != popup_layout(scale)[:2]:
+                raise RuntimeError(f"falsche Groesse {width}x{height}")
+            area = (rect.left - 40, rect.top - 40, width + 80, height + 110)
+            pixels = grab_screen(area)
+            images.extend(f"BILD{int(scale * 100)} {line}" for line in png_lines(area[2], area[3], pixels))
+            for color in (C_OUT, C_IN, C_DIM):
+                if pixels.count(color[:3]) < 200:
+                    raise RuntimeError(f"Balkenfarbe {color[:3].hex()} fehlt im Bild")
+            result.append(f"{width}x{height} bei {rect.left},{rect.top}")
+            click(0x0201, 0x0202)
+            if visible():
+                raise RuntimeError("zweiter Klick schliesst nicht")
+        click(0x0201, 0x0202, 0x0203, 0x0202)
+        if not visible():
+            raise RuntimeError("Doppelklick schliesst sofort wieder")
+        click(0x0201, 0x0202)
+        tray.test_rates = tray.test_scale = None
+        return ", ".join(result) + f", runde Ecken {tray.rounded}"
+
     time.sleep(8)
     check("Taskleiste", tray_state)
+    check("Klick-Fenster", click_window)
     check("Datenverkehr", network)
     check("Autostart", autostart_switch)
     check("Bildgroessen", lambda: [len(icon_pixels(s, 3, 5)) == s * s * 4 or 1 / 0 for s in (16, 20, 24, 32)] and "ok")
     try:
         with open(path, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
+            f.write("\n".join(lines + images) + "\n")
     finally:
         tray.close()
 
