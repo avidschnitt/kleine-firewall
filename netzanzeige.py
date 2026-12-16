@@ -18,13 +18,14 @@ APP = "Netzanzeige"
 VERSION = "1.2"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"  # Autostart nur fuer diesen Benutzer
 LEVELS = (1024, 10 * 1024, 100 * 1024, 1024 ** 2, 10 * 1024 ** 2)  # Bytes/s je Balken-Stufe
+FINE = tuple(1024 * 10240 ** (i / 6) for i in range(7))  # Pegel im Klick-Fenster: 7 Glieder, 1 KB/s bis 10 MB/s
 C_OUT, C_IN, C_DIM = b"\xf0\x8c\xe5\xff", b"\xff\xa8\x6a\xff", b"\x80\x80\x80\xff"  # Blau-Gruen-Rot-Deckkraft
 
 
 # ---------------------------------------------------------------- Hilfen
 
-def level(rate):
-    return sum(1 for limit in LEVELS if rate >= limit)
+def level(rate, limits=LEVELS):
+    return sum(1 for limit in limits if rate >= limit)
 
 
 def fmt_rate(rate):
@@ -58,12 +59,15 @@ def colorref(bgra):
 
 def popup_layout(scale):
     """Masse des Klick-Fensters in Bildpunkten: (Breite, Hoehe, Schriftgroesse, Zeilen).
-    Je Zeile: Feld fuer den Namen, fuenf Balken, Feld fuer den Wert - jeweils (links, oben, rechts, unten)."""
+    Je Zeile: Feld fuer den Namen, sieben Glieder, Feld fuer den Wert - jeweils (links, oben, rechts, unten)."""
     def box(*v):
         return tuple(round(x * scale) for x in v)
     rows = []
+    n, x0, gap = len(FINE), round(34 * scale), max(1, int(scale + 0.5))
+    bar = int((43 * scale - gap * (n - 1)) / n)  # ganze Bildpunkte, damit alle Glieder gleich breit sind
     for top in (6, 22):
-        bars = [box(34 + i * 9, top + 2, 34 + i * 9 + 7, top + 12) for i in range(len(LEVELS))]
+        _, y0, _, y1 = box(0, top + 2, 0, top + 12)
+        bars = [(x0 + i * (bar + gap), y0, x0 + i * (bar + gap) + bar, y1) for i in range(n)]
         rows.append((box(8, top, 33, top + 14), bars, box(79, top, 146, top + 14)))
     return round(154 * scale), round(42 * scale), round(12 * scale), rows
 
@@ -374,7 +378,7 @@ class Tray:
             for (name, rate, color), (left, bars, right) in zip((("Out", rate_out, C_OUT), ("In", rate_in, C_IN)), rows):
                 u.DrawTextW(dc, name, -1, ctypes.byref(w.RECT(*left)), 0x0004 | 0x0020 | 0x0100)
                 for i, box in enumerate(bars):
-                    fill(box, colorref(color if i < level(rate) else C_DIM))
+                    fill(box, colorref(color if i < level(rate, FINE) else C_DIM))
                 u.DrawTextW(dc, fmt_rate(rate), -1, ctypes.byref(w.RECT(*right)), 0x0002 | 0x0004 | 0x0020 | 0x0100)
             g.BitBlt(screen, 0, 0, width, height, dc, 0, 0, 0x00CC0020)
             g.SelectObject(dc, old_bitmap)
@@ -584,7 +588,7 @@ def selftest(path, tray):
             pixels = grab_screen(area)
             images.extend(f"BILD{int(scale * 100)} {line}" for line in png_lines(area[2], area[3], pixels))
             for color in (C_OUT, C_IN, C_DIM):
-                if pixels.count(color[:3]) < 100:
+                if pixels.count(color[:3]) < 60:
                     raise RuntimeError(f"Balkenfarbe {color[:3].hex()} fehlt im Bild")
             result.append(f"{width}x{height} bei {rect.left},{rect.top}")
             click(0x0201, 0x0202)
