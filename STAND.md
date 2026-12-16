@@ -8,7 +8,7 @@ Zwei Windows-Programme in diesem Projekt:
   Neu: Klick auf das Symbol oeffnet darueber ein kleines Fenster mit grossen Balken und den Werten, zweiter Klick
   schliesst es. Es bleibt offen, bis wieder geklickt wird. Entwurf vom Nutzer freigegeben.
   1.2: Fenster war ihm viel zu gross -> halb so breit und hoch (154 x 42), Out/In und Zahlen fett,
-  Pegel mit 7 statt 5 Gliedern bei gleicher Breite. Noch nicht veroeffentlicht (Zweig `kleiner`).
+  Pegel mit 7 statt 5 Gliedern bei gleicher Breite. Anhand der Bilder vom Nutzer bestaetigt ("perfekt so").
   Im Build auf Windows geprueft (oeffnen, schliessen, Doppelklick, Lage, Bild bei 100 und 150 %).
   Offen: vom Nutzer am eigenen PC noch nicht bestaetigt.
 - **Kleine Firewall 2.10** als Release; im Code steht 3.0 (gleicher Stand), der Build dazu wurde abgebrochen.
